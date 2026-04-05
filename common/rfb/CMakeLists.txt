@@ -71,6 +71,12 @@ if(ENABLE_H264 AND NOT H264_LIBS STREQUAL "NONE")
   target_link_libraries(rfb ${H264_LIBRARIES})
 endif()
 
+if(ENABLE_AV1 AND SVT_AV1_FOUND)
+  target_sources(rfb PRIVATE AV1Encoder.cxx)
+  target_include_directories(rfb SYSTEM PUBLIC ${AV1_INCLUDE_DIRS})
+  target_link_libraries(rfb ${AV1_LIBRARIES})
+endif()
+
 if(WIN32)
   target_include_directories(rfb PUBLIC ${CMAKE_SOURCE_DIR}/win)
   target_sources(rfb PRIVATE WinPasswdValidator.cxx)

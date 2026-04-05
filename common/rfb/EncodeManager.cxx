@@ -44,6 +44,7 @@
 #include <rfb/ZRLEEncoder.h>
 #include <rfb/TightEncoder.h>
 #include <rfb/TightJPEGEncoder.h>
+#include <rfb/AV1Encoder.h>
 
 using namespace rfb;
 
@@ -155,6 +156,11 @@ EncodeManager::EncodeManager(SConnection* conn_)
   encoders[encoderZRLE] = new ZRLEEncoder(conn);
   encoders[encoderJPEG] = new JPEGEncoder(conn);
 
+#ifdef HAVE_AV1
+  av1Encoder = new AV1Encoder(conn);
+  useAV1 = false;
+#endif
+
   updates = 0;
   memset(&copyStats, 0, sizeof(copyStats));
   stats.resize(encoderClassMax);
@@ -169,6 +175,10 @@ EncodeManager::EncodeManager(SConnection* conn_)
 EncodeManager::~EncodeManager()
 {
   logStats();
+
+#ifdef HAVE_AV1
+  delete av1Encoder;
+#endif
 
   for (Encoder* encoder : encoders)
     delete encoder;
@@ -255,6 +265,9 @@ bool EncodeManager::supported(int encoding)
   case encodingJPEG:
   case encodingZRLE:
   case encodingTight:
+#ifdef HAVE_AV1
+  case encodingAV1:
+#endif
     return true;
   default:
     return false;
@@ -339,6 +352,25 @@ void EncodeManager::doUpdate(bool allowLossy, const
 
     prepareEncoders(allowLossy);
 
+#ifdef HAVE_AV1
+    // AV1 full-frame encoding with incremental dirty-rect YUV update.
+    // The encoder keeps a persistent YUV buffer and only converts the
+    // changed region, letting AV1 inter-frame compression handle the rest.
+    if (useAV1 && allowLossy && !changed_.is_empty()) {
+      core::Rect bbox = changed_.get_bounding_rect();
+
+      if (av1Encoder->writeRect(pb, bbox.tl.x, bbox.tl.y,
+                                 bbox.width(), bbox.height(), false)) {
+        // Frame was encoded and sent
+        return;
+      }
+      // Rate limited — skip entirely, DON'T consume the changes.
+      // Return without subtracting from the update tracker so
+      // changes accumulate for the next allowed frame.
+      return;
+    }
+#endif
+
     changed = changed_;
 
     if (!conn->client.supportsEncoding(encodingCopyRect))
@@ -393,9 +425,21 @@ void EncodeManager::prepareEncoders(bool allowLossy)
   solid = bitmap = bitmapRLE = encoderRaw;
   indexed = indexedRLE = fullColour = encoderRaw;
 
+#ifdef HAVE_AV1
+  useAV1 = false;
+#endif
+
   // Try to respect the client's wishes
   preferred = conn->getPreferredEncoding();
   switch (preferred) {
+#ifdef HAVE_AV1
+  case encodingAV1:
+    // AV1 full-frame encoding handled in doUpdate() bypass
+    useAV1 = av1Encoder->isSupported();
+    // Fall through to Tight for lossless refresh and non-AV1 frames
+    fullColour = encoderTightJPEG;
+    break;
+#endif
   case encodingRRE:
     // Horrible for anything high frequency and/or lots of colours
     bitmapRLE = indexedRLE = encoderRRE;

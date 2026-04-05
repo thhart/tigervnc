@@ -33,6 +33,7 @@ namespace rfb {
 
   class SConnection;
   class Encoder;
+  class AV1Encoder;
   class UpdateInfo;
   class PixelBuffer;
   class RenderedCursor;
@@ -120,6 +121,11 @@ namespace rfb {
 
   protected:
     SConnection *conn;
+
+#ifdef HAVE_AV1
+    AV1Encoder* av1Encoder;
+    bool useAV1;
+#endif
 
     std::vector<Encoder*> encoders;
     std::vector<int> activeEncoders;

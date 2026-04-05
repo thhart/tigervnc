@@ -24,7 +24,9 @@
 
 #include <assert.h>
 
+#include <time.h>
 #include <core/LogWriter.h>
+#include <rfb/ServerCore.h>
 #include <core/string.h>
 #include <core/time.h>
 
@@ -779,6 +781,12 @@ void VNCSConnectionST::enableContinuousUpdates(bool enable,
   rect.setXYWH(x, y, w, h);
   cuRegion.reset(rect);
 
+  // FPS hint: if y > 0 and y <= 240, treat it as desired frame rate
+  if (enable && y > 0 && y <= 240) {
+    rfb::Server::frameRate.setParam(y);
+    vlog.info("Client requested %d FPS via ContinuousUpdates", y);
+  }
+
   if (enable) {
     requested.clear();
   } else {
@@ -989,6 +997,22 @@ void VNCSConnectionST::writeDataUpdate()
 
   if (req.is_empty())
     return;
+
+  // Rate limit for ContinuousUpdates: don't consume updates faster
+  // than FrameRate allows. Changes accumulate until the next allowed frame.
+  if (continuousUpdates) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    static struct timespec lastFrame = {0, 0};
+    int fps = rfb::Server::frameRate;
+    if (fps > 0 && lastFrame.tv_sec > 0) {
+      double elapsed = (now.tv_sec - lastFrame.tv_sec) +
+                       (now.tv_nsec - lastFrame.tv_nsec) / 1e9;
+      if (elapsed < 1.0 / fps)
+        return;  // Too soon — don't consume updates, let them accumulate
+    }
+    lastFrame = now;
+  }
 
   // Get the lists of updates. Prior to exporting the data to the `ui' object,
   // getUpdateInfo() will normalize the `updates' object such way that its
